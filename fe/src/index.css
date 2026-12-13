@@ -1,0 +1,90 @@
+:root {
+  font-family: "DM Sans", "Segoe UI", sans-serif;
+  color: #172033;
+  background: #f5f7fb;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-optical-sizing: auto;
+  font-weight: 400;
+
+  --ink: #172033;
+  --muted: #7d8799;
+  --subtle: #a4adbb;
+  --line: #e8ebf1;
+  --surface: #ffffff;
+  --canvas: #f5f7fb;
+  --navy: #111827;
+  --navy-soft: #1c2638;
+  --blue: #4263eb;
+  --blue-dark: #3452d1;
+  --blue-soft: #eef2ff;
+  --green: #15966a;
+  --green-soft: #e7f7f0;
+  --amber: #cf8d24;
+  --amber-soft: #fff6e5;
+  --red: #d54d5a;
+  --red-soft: #fff0f1;
+  --violet: #7c5ce0;
+  --violet-soft: #f2edff;
+  --shadow-sm: 0 2px 8px rgb(22 34 58 / 4%);
+  --shadow-card: 0 9px 28px rgb(22 34 58 / 5%);
+  --radius-sm: 10px;
+  --radius-md: 15px;
+  --radius-lg: 20px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  min-width: 320px;
+  min-height: 100%;
+}
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+  background: var(--canvas);
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button {
+  color: inherit;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 3px solid rgb(66 99 235 / 28%);
+  outline-offset: 2px;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.62;
+}
+
+a {
+  color: inherit;
+}
+
+::selection {
+  color: #1c2a61;
+  background: #dce5ff;
+}
+
+#root {
+  min-height: 100vh;
+}
