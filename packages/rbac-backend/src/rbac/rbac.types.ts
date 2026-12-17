@@ -39,18 +39,9 @@ export interface MenuNode extends MenuRecord {
   children: MenuNode[];
 }
 
-export type PermissionOverrideEffect = "allow" | "deny";
-
-export interface UserPermissionOverride extends QueryResultRow {
-  permission_id: number;
-  permission_code: string;
-  effect: PermissionOverrideEffect;
-}
-
 export interface UserAccess {
   roles: Role[];
   permissions: string[];
-  deniedPermissions: string[];
 }
 
 export interface LoginRateLimitOptions {
@@ -75,7 +66,6 @@ export interface RbacInstance {
   getUserAccessibleMenuTree: (
     userId: number,
     permissions?: readonly string[],
-    deniedPermissions?: readonly string[],
   ) => Promise<MenuNode[]>;
 }
 

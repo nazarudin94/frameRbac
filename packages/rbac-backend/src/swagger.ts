@@ -470,54 +470,16 @@ export const rbacOpenApiPaths = {
         responses: { "200": { description: "Assignments replaced" }, "400": { description: "Unknown or invalid permission IDs" }, "404": { description: "Role not found" } },
       },
     },
-    "/rbac/users/{userId}/access": {
-      parameters: [{ name: "userId", in: "path", required: true, schema: { type: "integer" } }],
+    "/rbac/roles/{roleId}/access": {
+      parameters: [{ name: "roleId", in: "path", required: true, schema: { type: "integer" } }],
       get: {
         tags: ["RBAC - Assignments"],
-        summary: "Inspect a user's roles, effective permissions, overrides, and menu access matrix (core:user:read)",
+        summary: "Inspect a role's assigned users, permissions, and menu access matrix (core:role:read)",
         security: [{ bearerAuth: [] }],
         responses: {
-          "200": { description: "User access matrix" },
+          "200": { description: "Role menu access matrix" },
           "403": { description: "Forbidden" },
-          "404": { description: "User not found" },
-        },
-      },
-    },
-    "/rbac/users/{userId}/permissions": {
-      parameters: [{ name: "userId", in: "path", required: true, schema: { type: "integer" } }],
-      put: {
-        tags: ["RBAC - Assignments"],
-        summary: "Replace a user's direct allow/deny permission overrides (core:user:manage)",
-        security: [{ bearerAuth: [] }],
-        requestBody: {
-          required: true,
-          content: {
-            "application/json": {
-              schema: {
-                type: "object",
-                required: ["overrides"],
-                properties: {
-                  overrides: {
-                    type: "array",
-                    items: {
-                      type: "object",
-                      required: ["permission_id", "effect"],
-                      properties: {
-                        permission_id: { type: "integer" },
-                        effect: { type: "string", enum: ["allow", "deny"] },
-                      },
-                    },
-                  },
-                },
-              },
-            },
-          },
-        },
-        responses: {
-          "200": { description: "User permission overrides updated" },
-          "400": { description: "Invalid overrides payload" },
-          "403": { description: "Forbidden" },
-          "404": { description: "User not found" },
+          "404": { description: "Role not found" },
         },
       },
     },

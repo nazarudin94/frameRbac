@@ -1,6 +1,6 @@
 {
   "name": "@nazarudin94/framerbac-frontend",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Modular multi-module RBAC React UI, guards, and API client for frameRbac",
   "license": "ISC",
   "repository": {

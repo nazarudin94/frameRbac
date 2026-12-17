@@ -46,7 +46,7 @@ packages/
     src/modules/rbac/               Dashboard dan UI CRUD RBAC + ResourceManager
     src/index.ts                    Entry point publik package frontend
 be/                                 Host/demo backend (konsumen @nazarudin94/framerbac-backend)
-  migrations/                       Migrasi SQL demo berurutan (001-005, termasuk savings)
+  migrations/                       Migrasi SQL demo berurutan (001-006, termasuk savings)
   src/config/                       Validasi env dan koneksi PostgreSQL
   src/rbac/index.ts                 Inisialisasi createRbac({ pool, jwtSecret, jwtExpiresIn })
   src/modules/savings/              Contoh modul aplikasi
@@ -145,7 +145,7 @@ tersebut.
   1. `001_rbac_core.sql` - skema dan metadata inti RBAC
   2. `002_menu_permission_integrity.sql` - foreign key menu ke permission
   3. `003_module_management.sql` - permission dan menu CRUD modul
-  4. `004_user_permission_overrides.sql` - tabel `user_permissions` (`allow`/`deny`) dan menu `/core/user-access`
+  4. `004_role_menu_access.sql` - menu Akses Menu Role (`/core/role-access`)
 - **Untuk host/demo lokal `be/` di repo ini**: jalankan migrasi dari root
   repository secara berurutan hanya pada database yang benar:
   1. `be/migrations/001_rbac_core.sql` - skema dan metadata inti RBAC
@@ -153,7 +153,8 @@ tersebut.
   3. `be/migrations/003_menu_permission_integrity.sql` - foreign key menu ke
      permission
   4. `be/migrations/004_module_management.sql` - permission dan menu CRUD modul
-  5. `be/migrations/005_user_permission_overrides.sql` - tabel `user_permissions` (`allow`/`deny`) dan menu `/core/user-access`
+  5. `be/migrations/005_user_permission_overrides.sql` - migrasi historis (digantikan oleh `006`)
+  6. `be/migrations/006_role_menu_access.sql` - menu Akses Menu Role (`/core/role-access`)
 
 Backend memakai PostgreSQL. Konfigurasi berada di `be/.env`; file tersebut
 rahasia dan tidak boleh dikomit. Lihat `be/.env.example` untuk nama variabel.

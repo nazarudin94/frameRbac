@@ -28,29 +28,26 @@ export interface MenuNode {
   children: MenuNode[];
 }
 
-export type PermissionOverrideEffect = "allow" | "deny";
-
-export interface UserPermissionOverride {
-  permission_id: number;
-  permission_code: string;
-  effect: PermissionOverrideEffect;
-}
-
 export interface AccessPayload {
   token: string;
   user: AccessUser;
   roles: Role[];
   permissions: string[];
-  denied_permissions?: string[];
   menus: MenuNode[];
 }
 
-export interface UserAccessMenuEntry {
+export interface RoleAccessUser {
+  id: number;
+  username: string;
+  full_name: string;
+  is_active: boolean;
+}
+
+export interface RoleAccessMenuEntry {
   id: number;
   module_id: number;
   module_code: string;
   module_name: string;
-  module_is_active: boolean;
   parent_id: number | null;
   code: string;
   label: string;
@@ -60,20 +57,17 @@ export interface UserAccessMenuEntry {
   permission_code: string | null;
   sort_order: number;
   is_active: boolean;
-  granted_by_role: boolean;
-  override_effect: PermissionOverrideEffect | null;
+  directly_granted: boolean;
   has_access: boolean;
 }
 
-export interface UserAccessMatrix {
-  user: AccessUser;
-  roles: Role[];
+export interface RoleAccessMatrix {
+  role: Role;
   has_wildcard: boolean;
-  role_permissions: string[];
-  overrides: UserPermissionOverride[];
-  effective_permissions: string[];
-  denied_permissions: string[];
-  menus: UserAccessMenuEntry[];
+  users: RoleAccessUser[];
+  permission_ids: number[];
+  permissions: string[];
+  menus: RoleAccessMenuEntry[];
 }
 
 export interface ModuleRecord {
@@ -104,13 +98,6 @@ export interface UserScope {
 export function hasPermission(
   permissions: readonly string[],
   required: string,
-  deniedPermissions?: readonly string[],
 ): boolean {
-  if (
-    deniedPermissions?.includes("*") ||
-    deniedPermissions?.includes(required)
-  ) {
-    return false;
-  }
   return permissions.includes("*") || permissions.includes(required);
 }

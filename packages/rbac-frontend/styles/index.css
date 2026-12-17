@@ -2899,3 +2899,44 @@ a {
     max-height: 240px;
   }
 }
+
+.role-wildcard-banner {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 11px 20px;
+  border-bottom: 1px solid #dce5ff;
+  color: #254099;
+  background: #f2f6ff;
+  font-size: 12px;
+}
+
+.access-module-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.access-module-heading-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.module-toggle-button {
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--blue-dark);
+  background: var(--surface);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.module-toggle-button:hover {
+  border-color: #c5d4ff;
+  background: var(--blue-soft);
+}

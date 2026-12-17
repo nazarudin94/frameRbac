@@ -44,8 +44,7 @@ export function createRbac(config: RbacConfig): RbacInstance {
     getUserAccessibleMenuTree: (
       userId: number,
       permissions?: readonly string[],
-      deniedPermissions?: readonly string[],
-    ) => getUserAccessibleMenuTree(config.pool, userId, permissions, deniedPermissions),
+    ) => getUserAccessibleMenuTree(config.pool, userId, permissions),
   };
 }
 
@@ -68,12 +67,10 @@ export type {
   LoginRateLimitOptions,
   MenuNode,
   MenuRecord,
-  PermissionOverrideEffect,
   PublicUser,
   Queryable,
   RbacConfig,
   RbacInstance,
   Role,
   UserAccess,
-  UserPermissionOverride,
 } from "./rbac/rbac.types";

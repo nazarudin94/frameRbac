@@ -1,11 +1,11 @@
 import {
   Check,
   FolderTree,
+  Info,
   KeyRound,
   LoaderCircle,
   Lock,
   RefreshCw,
-  RotateCcw,
   Search,
   ShieldCheck,
   Users,
@@ -16,24 +16,28 @@ import { useAuth } from "../../auth/AuthProvider";
 import { apiRequest } from "../../lib/api";
 import {
   hasPermission,
-  type AccessUser,
-  type PermissionOverrideEffect,
-  type UserAccessMatrix,
-  type UserAccessMenuEntry,
+  type Role,
+  type RoleAccessMatrix,
+  type RoleAccessMenuEntry,
 } from "../../types/rbac";
 
-interface MenuMatrixNode extends UserAccessMenuEntry {
-  children: MenuMatrixNode[];
+interface RoleMenuNode extends RoleAccessMenuEntry {
+  children: RoleMenuNode[];
 }
 
-type MatrixFilter = "all" | "accessible" | "overridden";
+type MatrixFilter = "all" | "allowed" | "denied";
 
 function buildModuleMenuTrees(
-  menus: readonly UserAccessMenuEntry[],
-): Array<{ moduleCode: string; moduleName: string; roots: MenuMatrixNode[] }> {
+  menus: readonly RoleAccessMenuEntry[],
+): Array<{
+  moduleCode: string;
+  moduleName: string;
+  permissionIds: number[];
+  roots: RoleMenuNode[];
+}> {
   const byModule = new Map<
     string,
-    { moduleCode: string; moduleName: string; items: UserAccessMenuEntry[] }
+    { moduleCode: string; moduleName: string; items: RoleAccessMenuEntry[] }
   >();
   for (const menu of menus) {
     const existing = byModule.get(menu.module_code);
@@ -51,15 +55,20 @@ function buildModuleMenuTrees(
   const groups: Array<{
     moduleCode: string;
     moduleName: string;
-    roots: MenuMatrixNode[];
+    permissionIds: number[];
+    roots: RoleMenuNode[];
   }> = [];
 
   for (const group of byModule.values()) {
-    const nodes = new Map<number, MenuMatrixNode>();
+    const nodes = new Map<number, RoleMenuNode>();
+    const permIdSet = new Set<number>();
     for (const item of group.items) {
       nodes.set(item.id, { ...item, children: [] });
+      if (item.permission_id !== null && item.permission_code !== null) {
+        permIdSet.add(item.permission_id);
+      }
     }
-    const roots: MenuMatrixNode[] = [];
+    const roots: RoleMenuNode[] = [];
     for (const node of nodes.values()) {
       if (node.parent_id !== null) {
         const parent = nodes.get(node.parent_id);
@@ -73,6 +82,7 @@ function buildModuleMenuTrees(
     groups.push({
       moduleCode: group.moduleCode,
       moduleName: group.moduleName,
+      permissionIds: [...permIdSet],
       roots,
     });
   }
@@ -80,36 +90,26 @@ function buildModuleMenuTrees(
   return groups;
 }
 
-function serializeOverrideMap(
-  map: Map<number, PermissionOverrideEffect>,
-): string {
-  return [...map.entries()]
-    .sort((a, b) => a[0] - b[0])
-    .map(([id, effect]) => `${id}:${effect}`)
-    .join("|");
+function serializeIds(ids: ReadonlySet<number>): string {
+  return [...ids].sort((a, b) => a - b).join(",");
 }
 
-export function UserAccessPage() {
+export function RoleAccessPage() {
   const { access, refreshAccess } = useAuth();
   const canManage = Boolean(
-    access &&
-      hasPermission(
-        access.permissions,
-        "core:user:manage",
-        access.denied_permissions,
-      ),
+    access && hasPermission(access.permissions, "core:role:manage"),
   );
 
-  const [users, setUsers] = useState<AccessUser[]>([]);
-  const [usersLoading, setUsersLoading] = useState(true);
-  const [userSearch, setUserSearch] = useState("");
-  const [selectedUserId, setSelectedUserId] = useState<number | null>(null);
+  const [roles, setRoles] = useState<Role[]>([]);
+  const [rolesLoading, setRolesLoading] = useState(true);
+  const [roleSearch, setRoleSearch] = useState("");
+  const [selectedRoleId, setSelectedRoleId] = useState<number | null>(null);
 
-  const [matrix, setMatrix] = useState<UserAccessMatrix | null>(null);
+  const [matrix, setMatrix] = useState<RoleAccessMatrix | null>(null);
   const [matrixLoading, setMatrixLoading] = useState(false);
-  const [draftOverrides, setDraftOverrides] = useState<
-    Map<number, PermissionOverrideEffect>
-  >(new Map());
+  const [draftPermissionIds, setDraftPermissionIds] = useState<Set<number>>(
+    new Set(),
+  );
   const [menuSearch, setMenuSearch] = useState("");
   const [filter, setFilter] = useState<MatrixFilter>("all");
   const [saving, setSaving] = useState(false);
@@ -118,12 +118,12 @@ export function UserAccessPage() {
     text: string;
   } | null>(null);
 
-  const loadUsers = useCallback(async () => {
-    setUsersLoading(true);
+  const loadRoles = useCallback(async () => {
+    setRolesLoading(true);
     try {
-      const list = await apiRequest<AccessUser[]>("/rbac/users");
-      setUsers(list);
-      setSelectedUserId((current) => {
+      const list = await apiRequest<Role[]>("/rbac/roles");
+      setRoles(list);
+      setSelectedRoleId((current) => {
         if (current !== null && list.some((item) => item.id === current)) {
           return current;
         }
@@ -133,28 +133,22 @@ export function UserAccessPage() {
       setNotice({
         kind: "error",
         text:
-          error instanceof Error
-            ? error.message
-            : "Gagal memuat daftar pengguna.",
+          error instanceof Error ? error.message : "Gagal memuat daftar role.",
       });
     } finally {
-      setUsersLoading(false);
+      setRolesLoading(false);
     }
   }, []);
 
-  const loadUserMatrix = useCallback(async (userId: number) => {
+  const loadRoleMatrix = useCallback(async (roleId: number) => {
     setMatrixLoading(true);
     setNotice(null);
     try {
-      const data = await apiRequest<UserAccessMatrix>(
-        `/rbac/users/${userId}/access`,
+      const data = await apiRequest<RoleAccessMatrix>(
+        `/rbac/roles/${roleId}/access`,
       );
       setMatrix(data);
-      setDraftOverrides(
-        new Map(
-          data.overrides.map((item) => [item.permission_id, item.effect]),
-        ),
-      );
+      setDraftPermissionIds(new Set(data.permission_ids));
     } catch (error) {
       setMatrix(null);
       setNotice({
@@ -162,7 +156,7 @@ export function UserAccessPage() {
         text:
           error instanceof Error
             ? error.message
-            : "Gagal memuat hak akses pengguna.",
+            : "Gagal memuat akses menu role.",
       });
     } finally {
       setMatrixLoading(false);
@@ -170,64 +164,81 @@ export function UserAccessPage() {
   }, []);
 
   useEffect(() => {
-    void loadUsers();
-  }, [loadUsers]);
+    void loadRoles();
+  }, [loadRoles]);
 
   useEffect(() => {
-    if (selectedUserId !== null) {
-      void loadUserMatrix(selectedUserId);
+    if (selectedRoleId !== null) {
+      void loadRoleMatrix(selectedRoleId);
     } else {
       setMatrix(null);
     }
-  }, [loadUserMatrix, selectedUserId]);
+  }, [loadRoleMatrix, selectedRoleId]);
 
-  const visibleUsers = useMemo(() => {
-    const query = userSearch.trim().toLocaleLowerCase();
-    if (!query) return users;
-    return users.filter((user) =>
-      [user.full_name, user.username, user.email].some((field) =>
+  const visibleRoles = useMemo(() => {
+    const query = roleSearch.trim().toLocaleLowerCase();
+    if (!query) return roles;
+    return roles.filter((role) =>
+      [role.name, role.code].some((field) =>
         field.toLocaleLowerCase().includes(query),
       ),
     );
-  }, [userSearch, users]);
+  }, [roleSearch, roles]);
 
-  const savedSignature = useMemo(() => {
-    if (!matrix) return "";
-    return serializeOverrideMap(
-      new Map(
-        matrix.overrides.map((item) => [item.permission_id, item.effect]),
-      ),
-    );
+  const savedPermissionSet = useMemo(
+    () => new Set(matrix?.permission_ids ?? []),
+    [matrix],
+  );
+  const isDirty = Boolean(
+    matrix &&
+      serializeIds(savedPermissionSet) !== serializeIds(draftPermissionIds),
+  );
+
+  const menuPermissionIdSet = useMemo(() => {
+    const ids = new Set<number>();
+    for (const menu of matrix?.menus ?? []) {
+      if (menu.permission_id !== null) ids.add(menu.permission_id);
+    }
+    return ids;
   }, [matrix]);
 
-  const draftSignature = useMemo(
-    () => serializeOverrideMap(draftOverrides),
-    [draftOverrides],
-  );
-  const isDirty = Boolean(matrix && savedSignature !== draftSignature);
-
-  const getEffectiveAccess = useCallback(
-    (menu: UserAccessMenuEntry): boolean => {
+  const getMenuAccess = useCallback(
+    (menu: RoleAccessMenuEntry): boolean => {
       if (menu.permission_code === null || menu.permission_id === null) {
         return true;
       }
-      const override = draftOverrides.get(menu.permission_id);
-      if (override === "allow") return true;
-      if (override === "deny") return false;
-      return menu.granted_by_role;
+      if (matrix?.has_wildcard) return true;
+      return draftPermissionIds.has(menu.permission_id);
     },
-    [draftOverrides],
+    [draftPermissionIds, matrix?.has_wildcard],
   );
 
-  const toggleMenuAccess = useCallback(
-    (menu: UserAccessMenuEntry, nextAllowed: boolean) => {
+  const toggleMenu = useCallback(
+    (menu: RoleAccessMenuEntry, nextAllowed: boolean) => {
       if (menu.permission_id === null || menu.permission_code === null) return;
-      setDraftOverrides((current) => {
-        const next = new Map(current);
-        if (nextAllowed === menu.granted_by_role) {
-          next.delete(menu.permission_id!);
+      setDraftPermissionIds((current) => {
+        const next = new Set(current);
+        if (nextAllowed) {
+          next.add(menu.permission_id!);
         } else {
-          next.set(menu.permission_id!, nextAllowed ? "allow" : "deny");
+          next.delete(menu.permission_id!);
+        }
+        return next;
+      });
+    },
+    [],
+  );
+
+  const toggleModulePermissions = useCallback(
+    (permissionIds: readonly number[], nextAllowed: boolean) => {
+      setDraftPermissionIds((current) => {
+        const next = new Set(current);
+        for (const permissionId of permissionIds) {
+          if (nextAllowed) {
+            next.add(permissionId);
+          } else {
+            next.delete(permissionId);
+          }
         }
         return next;
       });
@@ -236,37 +247,39 @@ export function UserAccessPage() {
   );
 
   const stats = useMemo(() => {
-    if (!matrix) return { accessibleMenus: 0, totalMenus: 0, allows: 0, denies: 0 };
+    if (!matrix) {
+      return {
+        accessibleMenus: 0,
+        totalMenus: 0,
+        extraPermissions: 0,
+        userCount: 0,
+      };
+    }
     const leafMenus = matrix.menus.filter((item) => Boolean(item.path));
     const accessibleMenus = leafMenus.filter((item) =>
-      getEffectiveAccess(item),
+      getMenuAccess(item),
     ).length;
-    let allows = 0;
-    let denies = 0;
-    for (const effect of draftOverrides.values()) {
-      if (effect === "allow") allows += 1;
-      else denies += 1;
+    let extraPermissions = 0;
+    for (const permissionId of draftPermissionIds) {
+      if (!menuPermissionIdSet.has(permissionId)) {
+        extraPermissions += 1;
+      }
     }
     return {
       accessibleMenus,
       totalMenus: leafMenus.length,
-      allows,
-      denies,
+      extraPermissions,
+      userCount: matrix.users.length,
     };
-  }, [draftOverrides, getEffectiveAccess, matrix]);
+  }, [draftPermissionIds, getMenuAccess, matrix, menuPermissionIdSet]);
 
   const moduleGroups = useMemo(() => {
     if (!matrix) return [];
     const groups = buildModuleMenuTrees(matrix.menus);
     const query = menuSearch.trim().toLocaleLowerCase();
 
-    const matchesNode = (node: MenuMatrixNode): boolean => {
-      const override =
-        node.permission_id !== null
-          ? (draftOverrides.get(node.permission_id) ?? null)
-          : null;
-      const effective = getEffectiveAccess(node);
-
+    const matchesNode = (node: RoleMenuNode): boolean => {
+      const allowed = getMenuAccess(node);
       const queryMatch =
         !query ||
         [node.label, node.code, node.path ?? "", node.permission_code ?? ""].some(
@@ -274,14 +287,14 @@ export function UserAccessPage() {
         );
       const filterMatch =
         filter === "all" ||
-        (filter === "accessible" && Boolean(node.path) && effective) ||
-        (filter === "overridden" && override !== null);
+        (filter === "allowed" && Boolean(node.path) && allowed) ||
+        (filter === "denied" && Boolean(node.path) && !allowed);
 
       return queryMatch && filterMatch;
     };
 
-    const filterTree = (nodes: MenuMatrixNode[]): MenuMatrixNode[] => {
-      const result: MenuMatrixNode[] = [];
+    const filterTree = (nodes: RoleMenuNode[]): RoleMenuNode[] => {
+      const result: RoleMenuNode[] = [];
       for (const node of nodes) {
         const filteredChildren = filterTree(node.children);
         if (matchesNode(node) || filteredChildren.length > 0) {
@@ -294,25 +307,22 @@ export function UserAccessPage() {
     return groups
       .map((group) => ({ ...group, roots: filterTree(group.roots) }))
       .filter((group) => group.roots.length > 0);
-  }, [draftOverrides, filter, getEffectiveAccess, matrix, menuSearch]);
+  }, [filter, getMenuAccess, matrix, menuSearch]);
 
-  const saveOverrides = async () => {
+  const saveRoleMenus = async () => {
     if (!matrix) return;
     setSaving(true);
     setNotice(null);
     try {
-      const overrides = [...draftOverrides.entries()].map(
-        ([permission_id, effect]) => ({ permission_id, effect }),
-      );
-      await apiRequest(`/rbac/users/${matrix.user.id}/permissions`, {
+      await apiRequest(`/rbac/roles/${matrix.role.id}/permissions`, {
         method: "PUT",
-        body: JSON.stringify({ overrides }),
+        body: JSON.stringify({ permission_ids: [...draftPermissionIds] }),
       });
-      await loadUserMatrix(matrix.user.id);
+      await loadRoleMatrix(matrix.role.id);
       void refreshAccess().catch(() => {});
       setNotice({
         kind: "success",
-        text: `Hak akses menu untuk ${matrix.user.full_name} berhasil diperbarui.`,
+        text: `Akses menu untuk role ${matrix.role.name} berhasil diperbarui.`,
       });
     } catch (error) {
       setNotice({
@@ -320,34 +330,32 @@ export function UserAccessPage() {
         text:
           error instanceof Error
             ? error.message
-            : "Gagal menyimpan hak akses pengguna.",
+            : "Gagal menyimpan akses menu role.",
       });
     } finally {
       setSaving(false);
     }
   };
 
-  const resetToRoles = () => {
-    setDraftOverrides(new Map());
-  };
-
   const revertDraft = () => {
     if (!matrix) return;
-    setDraftOverrides(
-      new Map(
-        matrix.overrides.map((item) => [item.permission_id, item.effect]),
-      ),
-    );
+    setDraftPermissionIds(new Set(matrix.permission_ids));
   };
 
-  const renderMenuNode = (node: MenuMatrixNode, depth = 0) => {
+  const isEditable = Boolean(canManage && matrix && !matrix.has_wildcard);
+
+  const renderMenuNode = (node: RoleMenuNode, depth = 0) => {
     const isFolder = !node.path && node.permission_code === null;
     const isPublic = Boolean(node.path) && node.permission_code === null;
-    const override =
+    const allowed = getMenuAccess(node);
+    const wasAllowed =
       node.permission_id !== null
-        ? (draftOverrides.get(node.permission_id) ?? null)
-        : null;
-    const effective = getEffectiveAccess(node);
+        ? savedPermissionSet.has(node.permission_id)
+        : true;
+    const changed =
+      !matrix?.has_wildcard &&
+      node.permission_id !== null &&
+      allowed !== wasAllowed;
 
     return (
       <div
@@ -358,7 +366,7 @@ export function UserAccessPage() {
           <div className="access-tree-folder">
             <FolderTree size={14} />
             <strong>{node.label}</strong>
-            <small>Folder otomatis mengikuti submenu aktif</small>
+            <small>Folder otomatis tampil bila ada submenu aktif</small>
           </div>
         ) : isPublic ? (
           <div className="access-menu-row access-menu-row--public">
@@ -370,22 +378,20 @@ export function UserAccessPage() {
               <div className="access-menu-meta">
                 {node.path && <code className="route-code">{node.path}</code>}
                 <span className="status-pill status-pill--muted">
-                  Publik (Semua User)
+                  Publik (Semua Role)
                 </span>
               </div>
             </div>
           </div>
         ) : (
           <label
-            className={`access-menu-row${!canManage ? " access-menu-row--readonly" : ""}${override === "allow" ? " access-menu-row--allow" : ""}${override === "deny" ? " access-menu-row--deny" : ""}`}
+            className={`access-menu-row${!isEditable ? " access-menu-row--readonly" : ""}${changed && allowed ? " access-menu-row--allow" : ""}${changed && !allowed ? " access-menu-row--deny" : ""}`}
           >
             <input
               type="checkbox"
-              checked={effective}
-              disabled={!canManage || node.permission_id === null}
-              onChange={(event) =>
-                toggleMenuAccess(node, event.target.checked)
-              }
+              checked={allowed}
+              disabled={!isEditable || node.permission_id === null}
+              onChange={(event) => toggleMenu(node, event.target.checked)}
             />
             <span className="checkmark">
               <Check size={12} />
@@ -400,17 +406,21 @@ export function UserAccessPage() {
               </div>
             </div>
             <div className="access-menu-badges">
-              {override === "allow" ? (
-                <span className="access-badge access-badge--allow">
-                  + Ditambah
-                </span>
-              ) : override === "deny" ? (
-                <span className="access-badge access-badge--deny">
-                  − Dicabut
-                </span>
-              ) : effective ? (
+              {matrix?.has_wildcard ? (
                 <span className="access-badge access-badge--role">
-                  Dari Role
+                  Wildcard *
+                </span>
+              ) : changed && allowed ? (
+                <span className="access-badge access-badge--allow">
+                  + Akan ditambahkan
+                </span>
+              ) : changed && !allowed ? (
+                <span className="access-badge access-badge--deny">
+                  − Akan dicabut
+                </span>
+              ) : allowed ? (
+                <span className="access-badge access-badge--role">
+                  Diizinkan
                 </span>
               ) : (
                 <span className="access-badge access-badge--none">
@@ -434,23 +444,24 @@ export function UserAccessPage() {
       <div className="page-heading page-heading--compact">
         <div>
           <p className="eyebrow">RBAC CONTROL PLANE</p>
-          <h2>Hak akses pengguna</h2>
+          <h2>Akses menu role</h2>
           <p className="page-description">
-            Lihat seluruh menu yang didapat tiap pengguna, lalu tambah atau
-            cabut akses menu secara khusus tanpa mengubah role pengguna lain.
+            Pilih role untuk melihat dan mengatur menu apa saja yang dapat
+            diakses. Perubahan langsung berlaku ke seluruh pengguna dalam role
+            tersebut.
           </p>
         </div>
         <button
           className="icon-button refresh-button"
           title="Muat ulang"
           onClick={() => {
-            void loadUsers();
-            if (selectedUserId !== null) void loadUserMatrix(selectedUserId);
+            void loadRoles();
+            if (selectedRoleId !== null) void loadRoleMatrix(selectedRoleId);
           }}
         >
           <RefreshCw
             size={16}
-            className={usersLoading || matrixLoading ? "spin" : ""}
+            className={rolesLoading || matrixLoading ? "spin" : ""}
           />
         </button>
       </div>
@@ -474,47 +485,44 @@ export function UserAccessPage() {
           <div className="user-access-panel-head">
             <div className="table-title">
               <span className="table-title-mark">
-                <Users size={16} />
+                <KeyRound size={16} />
               </span>
-              <strong>Pengguna</strong>
-              <span className="count-badge">{users.length}</span>
+              <strong>Daftar role</strong>
+              <span className="count-badge">{roles.length}</span>
             </div>
             <label className="search-field search-field--full">
               <Search size={15} />
               <input
-                value={userSearch}
-                onChange={(event) => setUserSearch(event.target.value)}
-                placeholder="Cari pengguna..."
-                aria-label="Cari pengguna"
+                value={roleSearch}
+                onChange={(event) => setRoleSearch(event.target.value)}
+                placeholder="Cari role..."
+                aria-label="Cari role"
               />
             </label>
           </div>
           <div className="user-access-list">
-            {usersLoading ? (
+            {rolesLoading ? (
               <div className="dialog-loading">
-                <LoaderCircle className="spin" size={18} /> Memuat pengguna...
+                <LoaderCircle className="spin" size={18} /> Memuat role...
               </div>
-            ) : visibleUsers.length === 0 ? (
-              <div className="empty-inline">Pengguna tidak ditemukan.</div>
+            ) : visibleRoles.length === 0 ? (
+              <div className="empty-inline">Role tidak ditemukan.</div>
             ) : (
-              visibleUsers.map((user) => (
+              visibleRoles.map((role) => (
                 <button
                   type="button"
-                  key={user.id}
-                  className={`user-select-item${selectedUserId === user.id ? " user-select-item--active" : ""}`}
-                  onClick={() => setSelectedUserId(user.id)}
+                  key={role.id}
+                  className={`user-select-item${selectedRoleId === role.id ? " user-select-item--active" : ""}`}
+                  onClick={() => setSelectedRoleId(role.id)}
                 >
-                  <div className="avatar avatar--table">
-                    {user.full_name.slice(0, 1).toUpperCase()}
+                  <div className="table-icon table-icon--violet">
+                    <KeyRound size={15} />
                   </div>
                   <div className="user-select-copy">
-                    <strong>{user.full_name}</strong>
-                    <small>@{user.username}</small>
+                    <strong>{role.name}</strong>
+                    <small>{role.code}</small>
                   </div>
-                  <span
-                    className={`status-dot${user.is_active ? " status-dot--active" : " status-dot--muted"}`}
-                    title={user.is_active ? "Aktif" : "Nonaktif"}
-                  />
+                  {role.is_system && <span className="mini-badge">SYSTEM</span>}
                 </button>
               ))
             )}
@@ -526,11 +534,11 @@ export function UserAccessPage() {
             <div className="dialog-loading">
               {matrixLoading ? (
                 <>
-                  <LoaderCircle className="spin" size={20} /> Memuat hak akses
-                  menu...
+                  <LoaderCircle className="spin" size={20} /> Memuat akses menu
+                  role...
                 </>
               ) : (
-                "Pilih pengguna di sebelah kiri untuk melihat menu yang dapat diakses."
+                "Pilih role di sebelah kiri untuk melihat dan mengatur menu yang dapat diakses."
               )}
             </div>
           ) : (
@@ -538,8 +546,11 @@ export function UserAccessPage() {
               <div className="user-access-summary">
                 <div>
                   <div className="user-access-identity">
-                    <h3>{matrix.user.full_name}</h3>
-                    <span className="muted">@{matrix.user.username}</span>
+                    <h3>{matrix.role.name}</h3>
+                    <code className="permission-code">{matrix.role.code}</code>
+                    {matrix.role.is_system && (
+                      <span className="mini-badge">SYSTEM</span>
+                    )}
                     {matrix.has_wildcard && (
                       <span className="mini-badge mini-badge--danger">
                         WILDCARD *
@@ -547,13 +558,15 @@ export function UserAccessPage() {
                     )}
                   </div>
                   <div className="role-chip-list">
-                    {matrix.roles.map((role) => (
-                      <span className="role-chip" key={role.id}>
-                        <KeyRound size={12} /> {role.name}
+                    {matrix.users.map((user) => (
+                      <span className="role-chip" key={user.id}>
+                        <Users size={12} /> {user.full_name} (@{user.username})
                       </span>
                     ))}
-                    {matrix.roles.length === 0 && (
-                      <span className="muted">Belum memiliki role</span>
+                    {matrix.users.length === 0 && (
+                      <span className="muted">
+                        Belum ada pengguna yang menggunakan role ini.
+                      </span>
                     )}
                   </div>
                 </div>
@@ -565,15 +578,26 @@ export function UserAccessPage() {
                     <span>Menu aktif</span>
                   </div>
                   <div>
-                    <strong className="text-allow">+{stats.allows}</strong>
-                    <span>Ditambah</span>
+                    <strong>{stats.extraPermissions}</strong>
+                    <span>Izin aksi lain</span>
                   </div>
                   <div>
-                    <strong className="text-deny">−{stats.denies}</strong>
-                    <span>Dicabut</span>
+                    <strong>{stats.userCount}</strong>
+                    <span>Pengguna</span>
                   </div>
                 </div>
               </div>
+
+              {matrix.has_wildcard && (
+                <div className="role-wildcard-banner">
+                  <Info size={16} />
+                  <span>
+                    Role ini memiliki izin wildcard (<code>*</code>) sehingga
+                    otomatis mengakses seluruh menu aktif. Kelola izin wildcard
+                    melalui halaman <strong>Role &amp; Permission</strong>.
+                  </span>
+                </div>
+              )}
 
               <div className="user-access-toolbar">
                 <label className="search-field">
@@ -600,24 +624,24 @@ export function UserAccessPage() {
                   <button
                     type="button"
                     className={
-                      filter === "accessible"
+                      filter === "allowed"
                         ? "segmented-tab segmented-tab--active"
                         : "segmented-tab"
                     }
-                    onClick={() => setFilter("accessible")}
+                    onClick={() => setFilter("allowed")}
                   >
-                    Dapat diakses
+                    Diizinkan
                   </button>
                   <button
                     type="button"
                     className={
-                      filter === "overridden"
+                      filter === "denied"
                         ? "segmented-tab segmented-tab--active"
                         : "segmented-tab"
                     }
-                    onClick={() => setFilter("overridden")}
+                    onClick={() => setFilter("denied")}
                   >
-                    Di-override
+                    Belum diizinkan
                   </button>
                 </div>
               </div>
@@ -628,42 +652,57 @@ export function UserAccessPage() {
                     Tidak ada menu yang cocok dengan filter ini.
                   </div>
                 ) : (
-                  moduleGroups.map((group) => (
-                    <section
-                      className="access-module-group"
-                      key={group.moduleCode}
-                    >
-                      <div className="permission-group-heading">
-                        <span className="module-tag-dot" />
-                        <strong>{group.moduleName}</strong>
-                        <span>{group.moduleCode}</span>
-                      </div>
-                      <div className="access-tree">
-                        {group.roots.map((root) => renderMenuNode(root))}
-                      </div>
-                    </section>
-                  ))
+                  moduleGroups.map((group) => {
+                    const allSelected =
+                      group.permissionIds.length > 0 &&
+                      group.permissionIds.every((id) =>
+                        draftPermissionIds.has(id),
+                      );
+                    return (
+                      <section
+                        className="access-module-group"
+                        key={group.moduleCode}
+                      >
+                        <div className="permission-group-heading access-module-heading">
+                          <div className="access-module-heading-title">
+                            <span className="module-tag-dot" />
+                            <strong>{group.moduleName}</strong>
+                            <span>{group.moduleCode}</span>
+                          </div>
+                          {isEditable && group.permissionIds.length > 0 && (
+                            <button
+                              type="button"
+                              className="module-toggle-button"
+                              onClick={() =>
+                                toggleModulePermissions(
+                                  group.permissionIds,
+                                  !allSelected,
+                                )
+                              }
+                            >
+                              {allSelected ? "Lepas semua" : "Pilih semua"}
+                            </button>
+                          )}
+                        </div>
+                        <div className="access-tree">
+                          {group.roots.map((root) => renderMenuNode(root))}
+                        </div>
+                      </section>
+                    );
+                  })
                 )}
               </div>
 
-              {canManage && (
+              {isEditable && (
                 <div className="user-access-footer">
                   <div className="user-access-footer-note">
                     <ShieldCheck size={15} />
                     <span>
-                      Centang / lepas menu otomatis menyinkronkan izin ke
-                      sidebar dan proteksi API.
+                      Izin aksi non-menu (seperti <code>create</code> /{" "}
+                      <code>manage</code>) tetap dipertahankan saat menyimpan.
                     </span>
                   </div>
                   <div className="user-access-actions">
-                    <button
-                      type="button"
-                      className="button button--secondary"
-                      disabled={saving || draftOverrides.size === 0}
-                      onClick={resetToRoles}
-                    >
-                      <RotateCcw size={15} /> Reset ke role
-                    </button>
                     {isDirty && (
                       <button
                         type="button"
@@ -678,14 +717,14 @@ export function UserAccessPage() {
                       type="button"
                       className="button button--primary"
                       disabled={saving || !isDirty}
-                      onClick={() => void saveOverrides()}
+                      onClick={() => void saveRoleMenus()}
                     >
                       {saving ? (
                         <LoaderCircle size={16} className="spin" />
                       ) : (
                         <Check size={16} />
                       )}
-                      {saving ? "Menyimpan..." : "Simpan hak akses"}
+                      {saving ? "Menyimpan..." : "Simpan akses menu"}
                     </button>
                   </div>
                 </div>
