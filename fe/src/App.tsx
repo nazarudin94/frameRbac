@@ -7,18 +7,23 @@ import {
   useLocation,
   useNavigate,
 } from "react-router-dom";
-import { AuthProvider } from "./auth/AuthProvider";
-import { AppShell } from "./components/AppShell";
-import { RequireAuth, RequirePermission } from "./components/ProtectedRoute";
-import { DashboardPage } from "./modules/rbac/DashboardPage";
-import { MenusPage } from "./modules/rbac/MenusPage";
-import { ModulesPage } from "./modules/rbac/ModulesPage";
-import { RolesPage } from "./modules/rbac/RolesPage";
-import { UsersPage } from "./modules/rbac/UsersPage";
-import { LoginPage } from "./modules/auth/LoginPage";
+import {
+  AppShell,
+  AuthProvider,
+  DashboardPage,
+  LoginPage,
+  MenusPage,
+  ModulesPage,
+  RequireAuth,
+  RequirePermission,
+  RolesPage,
+  UsersPage,
+} from "@nazarudin94/framerbac-frontend";
 import { AccountsPage } from "./modules/savings/AccountsPage";
 import { RiwayatPage } from "./modules/savings/RiwayatPage";
-import "./App.css";
+
+const API_BASE_URL =
+  import.meta.env.VITE_API_URL ?? "http://localhost:3000/api";
 
 function NotFoundPage() {
   const { pathname } = useLocation();
@@ -51,9 +56,7 @@ function AppRoutes() {
       <Route element={<RequireAuth />}>
         <Route element={<AppShell />}>
           <Route index element={<Navigate to="/dashboard" replace />} />
-          <Route element={<RequirePermission code="core:dashboard:read" />}>
-            <Route path="dashboard" element={<DashboardPage />} />
-          </Route>
+          <Route path="dashboard" element={<DashboardPage />} />
           <Route element={<RequirePermission code="core:user:read" />}>
             <Route path="core/users" element={<UsersPage />} />
           </Route>
@@ -72,7 +75,7 @@ function AppRoutes() {
           <Route
             element={<RequirePermission code="savings:transaction:read" />}
           >
-            <Route path="/savings/transactions" element={<RiwayatPage />} />
+            <Route path="savings/transactions" element={<RiwayatPage />} />
           </Route>
           <Route path="*" element={<NotFoundPage />} />
         </Route>
@@ -85,7 +88,7 @@ function AppRoutes() {
 function App() {
   return (
     <BrowserRouter>
-      <AuthProvider>
+      <AuthProvider apiBaseUrl={API_BASE_URL}>
         <AppRoutes />
       </AuthProvider>
     </BrowserRouter>

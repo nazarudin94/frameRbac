@@ -37,10 +37,34 @@ function parseJwtExpiresIn(): NonNullable<SignOptions["expiresIn"]> {
   return value as NonNullable<SignOptions["expiresIn"]>;
 }
 
+function parseCorsOrigins(): string[] {
+  const raw = process.env.CORS_ORIGIN?.trim() || "http://localhost:5173";
+  const origins = raw
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  if (origins.length === 0) {
+    throw new Error("CORS_ORIGIN must include at least one valid origin");
+  }
+  return origins;
+}
+
+const nodeEnv = process.env.NODE_ENV ?? "development";
+const jwtSecret = required("JWT_SECRET");
+if (jwtSecret.length < 32) {
+  if (nodeEnv === "production") {
+    throw new Error("JWT_SECRET must be at least 32 characters in production");
+  }
+  console.warn(
+    "Warning: JWT_SECRET is shorter than 32 characters. Use a stronger secret in production.",
+  );
+}
+const corsOrigins = parseCorsOrigins();
+
 export const env = {
-  nodeEnv: process.env.NODE_ENV ?? "development",
+  nodeEnv,
   port: parsePort("PORT", 3000),
-  jwtSecret: required("JWT_SECRET"),
+  jwtSecret,
   jwtExpiresIn: parseJwtExpiresIn(),
   databaseUrl: process.env.DATABASE_URL?.trim() || undefined,
   database: {
@@ -51,5 +75,6 @@ export const env = {
     password: process.env.DB_PASSWORD,
     ssl: parseBoolean("DB_SSL", false),
   },
-  corsOrigin: process.env.CORS_ORIGIN?.trim() || "http://localhost:5173",
+  corsOrigin: corsOrigins[0]!,
+  corsOrigins,
 };

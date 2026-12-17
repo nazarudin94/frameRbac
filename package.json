@@ -1,0 +1,18 @@
+{
+  "name": "framerbac-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "be",
+    "fe"
+  ],
+  "scripts": {
+    "build:packages": "npm -w @nazarudin94/framerbac-backend run build && npm -w @nazarudin94/framerbac-frontend run build",
+    "build": "npm run build:packages && npm -w be run build && npm -w fe run build",
+    "test": "npm -w be test",
+    "lint": "npm -w fe run lint",
+    "pack:packages": "npm -w @nazarudin94/framerbac-backend pack && npm -w @nazarudin94/framerbac-frontend pack",
+    "publish:packages": "npm -w @nazarudin94/framerbac-backend publish && npm -w @nazarudin94/framerbac-frontend publish"
+  }
+}

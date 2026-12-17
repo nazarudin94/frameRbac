@@ -1,0 +1,18 @@
+# Dependencies
+node_modules/
+
+# Build and packaging outputs
+dist/
+*.tgz
+*.tsbuildinfo
+coverage/
+
+# Local environment files
+.env
+.env.*
+!.env.example
+
+# Logs and OS files
+logs/
+*.log
+.DS_Store

@@ -2,7 +2,10 @@ import { Pool } from "pg";
 import { env } from "./env";
 
 const poolConfig = env.databaseUrl
-  ? { connectionString: env.databaseUrl }
+  ? {
+      connectionString: env.databaseUrl,
+      ...(env.database.ssl ? { ssl: { rejectUnauthorized: true } } : {}),
+    }
   : (() => {
       const { host, name, user, password, port, ssl } = env.database;
       if (!host || !name || !user || !password) {

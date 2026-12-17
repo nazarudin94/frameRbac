@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { authenticateToken, requirePermission } from "../../rbac/rbac.middleware";
+import { authenticateToken, requirePermission } from "../../rbac";
 
 export const savingsRouter = Router();
 

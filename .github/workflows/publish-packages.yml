@@ -1,0 +1,52 @@
+name: Publish RBAC Packages
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js with GitHub Packages registry
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://npm.pkg.github.com"
+          scope: "@nazarudin94"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Build all workspaces
+        run: npm run build
+
+      - name: Run RBAC tests
+        run: npm test
+
+      - name: Run frontend lint
+        run: npm run lint
+
+      - name: Publish @nazarudin94/framerbac-backend
+        run: npm -w @nazarudin94/framerbac-backend publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish @nazarudin94/framerbac-frontend
+        run: npm -w @nazarudin94/framerbac-frontend publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
