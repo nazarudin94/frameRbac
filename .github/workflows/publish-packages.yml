@@ -13,6 +13,8 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    env:
+      NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -24,13 +26,10 @@ jobs:
           registry-url: "https://npm.pkg.github.com"
           scope: "@nazarudin94"
 
-      - name: Install dependencies
+      - name: Install dependencies (fresh Linux optional bindings)
         run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install
-          fi
+          rm -f package-lock.json be/package-lock.json fe/package-lock.json
+          npm install --no-audit --no-fund
 
       - name: Build all workspaces
         run: npm run build
@@ -43,10 +42,6 @@ jobs:
 
       - name: Publish @nazarudin94/framerbac-backend
         run: npm -w @nazarudin94/framerbac-backend publish
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Publish @nazarudin94/framerbac-frontend
         run: npm -w @nazarudin94/framerbac-frontend publish
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
