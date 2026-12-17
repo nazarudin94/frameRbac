@@ -31,7 +31,7 @@ contoh. Jangan menganggap modul tersebut sebagai bagian inti framework.
 package.json                        Root npm workspaces (packages/*, be, fe)
 packages/
   rbac-backend/                     Package @nazarudin94/framerbac-backend
-    migrations/                     Migrasi SQL inti (001, 002, 003) tanpa contoh bisnis
+    migrations/                     Migrasi SQL inti (001-004) tanpa contoh bisnis
     src/rbac/                       Tipe, layanan akses, middleware, error handler (DI)
     src/modules/auth/               Factory router login & /me/access
     src/modules/rbac/               Factory router CRUD administrasi RBAC
@@ -46,7 +46,7 @@ packages/
     src/modules/rbac/               Dashboard dan UI CRUD RBAC + ResourceManager
     src/index.ts                    Entry point publik package frontend
 be/                                 Host/demo backend (konsumen @nazarudin94/framerbac-backend)
-  migrations/                       Migrasi SQL demo berurutan (001-004, termasuk savings)
+  migrations/                       Migrasi SQL demo berurutan (001-005, termasuk savings)
   src/config/                       Validasi env dan koneksi PostgreSQL
   src/rbac/index.ts                 Inisialisasi createRbac({ pool, jwtSecret, jwtExpiresIn })
   src/modules/savings/              Contoh modul aplikasi
@@ -138,13 +138,14 @@ tersebut.
 
 ## Database dan migrasi
 
-- **Untuk aplikasi baru yang mengonsumsi `@nazarudin94/framerbac-backend`**: jalankan 3
+- **Untuk aplikasi baru yang mengonsumsi `@nazarudin94/framerbac-backend`**: jalankan 4
   migrasi inti dari `packages/rbac-backend/migrations/` (tersedia juga via
   `getRbacMigrationFiles()`), lalu lanjutkan dengan migrasi modul bisnis
   aplikasi Anda:
   1. `001_rbac_core.sql` - skema dan metadata inti RBAC
   2. `002_menu_permission_integrity.sql` - foreign key menu ke permission
   3. `003_module_management.sql` - permission dan menu CRUD modul
+  4. `004_user_permission_overrides.sql` - tabel `user_permissions` (`allow`/`deny`) dan menu `/core/user-access`
 - **Untuk host/demo lokal `be/` di repo ini**: jalankan migrasi dari root
   repository secara berurutan hanya pada database yang benar:
   1. `be/migrations/001_rbac_core.sql` - skema dan metadata inti RBAC
@@ -152,6 +153,7 @@ tersebut.
   3. `be/migrations/003_menu_permission_integrity.sql` - foreign key menu ke
      permission
   4. `be/migrations/004_module_management.sql` - permission dan menu CRUD modul
+  5. `be/migrations/005_user_permission_overrides.sql` - tabel `user_permissions` (`allow`/`deny`) dan menu `/core/user-access`
 
 Backend memakai PostgreSQL. Konfigurasi berada di `be/.env`; file tersebut
 rahasia dan tidak boleh dikomit. Lihat `be/.env.example` untuk nama variabel.
@@ -167,6 +169,10 @@ dari folder `be/`).
     `be/` dan `fe/`).
   - `npm test` untuk menjalankan unit & HTTP test inti RBAC (`be/tests/rbac.test.ts`).
   - `npm run lint` untuk menjalankan `oxlint` di `fe/`.
+  - `npm run migrate` (atau `npm run migrate` dari `be/`) untuk menjalankan
+    seluruh migrasi SQL `be/migrations/` secara berurutan tanpa CLI `psql`
+    (tercatat di tabel `schema_migrations`, tambahkan `-- --force` untuk
+    menjalankan ulang semua migrasi idempotent).
   - `npm run pack:packages` untuk memverifikasi isi tarball `.tgz` package.
 - Menjalankan dev server:
   - Backend: `npm -w be run dev`; Swagger di `http://localhost:3000/api-docs`

@@ -29,6 +29,7 @@ npm install @nazarudin94/framerbac-frontend react react-dom react-router-dom luc
      RequireAuth,
      RequirePermission,
      RolesPage,
+     UserAccessPage,
      UsersPage,
    } from "@nazarudin94/framerbac-frontend";
 
@@ -51,6 +52,7 @@ npm install @nazarudin94/framerbac-frontend react react-dom react-router-dom luc
                  <Route path="dashboard" element={<DashboardPage />} />
                  <Route element={<RequirePermission code="core:user:read" />}>
                    <Route path="core/users" element={<UsersPage />} />
+                   <Route path="core/user-access" element={<UserAccessPage />} />
                  </Route>
                  <Route element={<RequirePermission code="core:role:read" />}>
                    <Route path="core/roles" element={<RolesPage />} />

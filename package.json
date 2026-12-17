@@ -12,6 +12,7 @@
     "build": "npm run build:packages && npm -w be run build && npm -w fe run build",
     "test": "npm -w be test",
     "lint": "npm -w fe run lint",
+    "migrate": "npm -w be run migrate",
     "pack:packages": "npm -w @nazarudin94/framerbac-backend pack && npm -w @nazarudin94/framerbac-frontend pack",
     "publish:packages": "npm -w @nazarudin94/framerbac-backend publish && npm -w @nazarudin94/framerbac-frontend publish"
   }

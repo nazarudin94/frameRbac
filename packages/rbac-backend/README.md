@@ -14,6 +14,7 @@ Package ini menyertakan file migrasi SQL idempotent di folder `migrations/`:
 - `001_rbac_core.sql`
 - `002_menu_permission_integrity.sql`
 - `003_module_management.sql`
+- `004_user_permission_overrides.sql`
 
 Anda dapat mengambil daftar path absolut migrasi secara programatik lewat `getRbacMigrationFiles()` atau `RBAC_MIGRATIONS_DIR`.
 

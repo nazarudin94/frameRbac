@@ -25,7 +25,7 @@ export function RequireAuth() {
 export function RequirePermission({ code }: { code: string }) {
   const { access } = useAuth();
   if (!access) return <Navigate to="/login" replace />;
-  if (!hasPermission(access.permissions, code)) {
+  if (!hasPermission(access.permissions, code, access.denied_permissions)) {
     return (
       <section className="state-card">
         <div className="state-icon state-icon--warning">

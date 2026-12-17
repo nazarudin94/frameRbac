@@ -10,7 +10,7 @@ export async function getUserRolesAndPermissions(
   db: Queryable,
   userId: number,
 ): Promise<UserAccess> {
-  const [rolesResult, permissionsResult] = await Promise.all([
+  const [rolesResult, permissionsResult, deniedResult] = await Promise.all([
     db.query<Role>(
       `SELECT r.id, r.code, r.name, r.is_system
        FROM user_roles ur
@@ -21,12 +21,37 @@ export async function getUserRolesAndPermissions(
     ),
     db.query<{ code: string }>(
       `SELECT DISTINCT p.code
-       FROM user_roles ur
-       JOIN role_permissions rp ON rp.role_id = ur.role_id
-       JOIN permissions p ON p.id = rp.permission_id
+       FROM (
+         SELECT p.id, p.code, p.module_id
+         FROM user_roles ur
+         JOIN role_permissions rp ON rp.role_id = ur.role_id
+         JOIN permissions p ON p.id = rp.permission_id
+         WHERE ur.user_id = $1
+         UNION
+         SELECT p.id, p.code, p.module_id
+         FROM user_permissions up
+         JOIN permissions p ON p.id = up.permission_id
+         WHERE up.user_id = $1 AND up.effect = 'allow'
+       ) p
        JOIN modules mo ON mo.id = p.module_id
-       WHERE ur.user_id = $1
-         AND (p.code = '*' OR mo.is_active = TRUE)
+       WHERE (p.code = '*' OR mo.is_active = TRUE)
+         AND NOT EXISTS (
+           SELECT 1
+           FROM user_permissions ud
+           JOIN permissions pd ON pd.id = ud.permission_id
+           WHERE ud.user_id = $1
+             AND ud.effect = 'deny'
+             AND pd.code IN (p.code, '*')
+         )
+       ORDER BY p.code`,
+      [userId],
+    ),
+    db.query<{ code: string }>(
+      `SELECT DISTINCT p.code
+       FROM user_permissions up
+       JOIN permissions p ON p.id = up.permission_id
+       WHERE up.user_id = $1
+         AND up.effect = 'deny'
        ORDER BY p.code`,
       [userId],
     ),
@@ -35,20 +60,23 @@ export async function getUserRolesAndPermissions(
   return {
     roles: rolesResult.rows,
     permissions: permissionsResult.rows.map(({ code }) => code),
+    deniedPermissions: deniedResult.rows.map(({ code }) => code),
   };
 }
 
 export function buildAccessibleMenuTree(
   menus: readonly MenuRecord[],
   grantedPermissions: readonly string[],
+  deniedPermissions: readonly string[] = [],
 ): MenuNode[] {
   const permissionSet = new Set(grantedPermissions);
-  const accessible = menus.filter(
-    (menu) =>
-      menu.permission_code === null ||
-      permissionSet.has("*") ||
-      permissionSet.has(menu.permission_code),
-  );
+  const deniedSet = new Set(deniedPermissions);
+  const wildcardDenied = deniedSet.has("*");
+  const accessible = menus.filter((menu) => {
+    if (menu.permission_code === null) return true;
+    if (wildcardDenied || deniedSet.has(menu.permission_code)) return false;
+    return permissionSet.has("*") || permissionSet.has(menu.permission_code);
+  });
   const nodes = new Map<number, MenuNode>();
 
   for (const menu of accessible) {
@@ -81,9 +109,15 @@ export async function getUserAccessibleMenuTree(
   db: Queryable,
   userId: number,
   permissions?: readonly string[],
+  deniedPermissions?: readonly string[],
 ): Promise<MenuNode[]> {
-  const grantedPermissions =
-    permissions ?? (await getUserRolesAndPermissions(db, userId)).permissions;
+  let grantedPermissions = permissions;
+  let effectiveDenied = deniedPermissions;
+  if (grantedPermissions === undefined || effectiveDenied === undefined) {
+    const access = await getUserRolesAndPermissions(db, userId);
+    grantedPermissions ??= access.permissions;
+    effectiveDenied ??= access.deniedPermissions;
+  }
   const result = await db.query<MenuRecord>(
     `SELECT
        m.id,
@@ -104,5 +138,9 @@ export async function getUserAccessibleMenuTree(
      ORDER BY mo.sort_order, m.sort_order, m.id`,
   );
 
-  return buildAccessibleMenuTree(result.rows, grantedPermissions);
+  return buildAccessibleMenuTree(
+    result.rows,
+    grantedPermissions,
+    effectiveDenied,
+  );
 }

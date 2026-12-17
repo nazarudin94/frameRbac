@@ -61,12 +61,14 @@ export function createAuthRouter(
       pool,
       user.id,
       access.permissions,
+      access.deniedPermissions,
     );
     return {
       token,
       user,
       roles: access.roles,
       permissions: access.permissions,
+      denied_permissions: access.deniedPermissions,
       menus,
     };
   }

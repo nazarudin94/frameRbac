@@ -67,10 +67,11 @@ function makeMenu(
 describe("@nazarudin94/framerbac-backend packaging helpers", () => {
   it("exposes ordered core RBAC SQL migrations without business modules", () => {
     const files = getRbacMigrationFiles();
-    assert.equal(files.length, 3);
+    assert.equal(files.length, 4);
     assert.ok(files[0]?.endsWith("001_rbac_core.sql"));
     assert.ok(files[1]?.endsWith("002_menu_permission_integrity.sql"));
     assert.ok(files[2]?.endsWith("003_module_management.sql"));
+    assert.ok(files[3]?.endsWith("004_user_permission_overrides.sql"));
   });
 });
 
@@ -220,6 +221,20 @@ describe("buildAccessibleMenuTree", () => {
     ]);
     assert.deepEqual(tree, []);
   });
+
+  it("excludes menus whose permission is explicitly denied even with wildcard '*'", () => {
+    const tree = buildAccessibleMenuTree(
+      sampleMenus,
+      ["*"],
+      ["savings:transaction:read"],
+    );
+    const savingsRoot = tree.find((node) => node.code === "savings_root");
+    assert.ok(savingsRoot);
+    assert.deepEqual(
+      savingsRoot.children.map((child) => child.code),
+      ["savings_accounts"],
+    );
+  });
 });
 
 describe("RBAC middleware", () => {
@@ -366,6 +381,9 @@ describe("Auth HTTP endpoints and security headers", () => {
             ],
           };
         }
+        if (sql.includes("SELECT DISTINCT p.code") && sql.includes("up.effect = 'deny'")) {
+          return { rows: [] };
+        }
         if (sql.includes("SELECT DISTINCT p.code")) {
           assert.match(sql, /mo\.is_active\s*=\s*TRUE/);
           return {
@@ -501,7 +519,185 @@ describe("Auth HTTP endpoints and security headers", () => {
     }
   });
 
-  it("getUserRolesAndPermissions includes is_system and active-module filter", async () => {
+  it("computes menu matrix with allow/deny overrides on GET /api/rbac/users/:userId/access", async () => {
+    const server = app.listen(0);
+    const { port } = server.address() as AddressInfo;
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const token = jwt.sign({}, env.jwtSecret, {
+      algorithm: "HS256",
+      subject: "1",
+      expiresIn: "5m",
+    });
+
+    const queryMock = mock.method(
+      pool,
+      "query",
+      async (sql: string, params?: unknown[]) => {
+        if (sql.includes("FROM users") && sql.includes("is_active = TRUE")) {
+          return {
+            rows: [
+              {
+                id: 1,
+                username: "admin",
+                email: "admin@school.local",
+                full_name: "Admin",
+                is_active: true,
+              },
+            ],
+          };
+        }
+        if (sql.includes("AS allowed") && params?.[1] === "core:user:read") {
+          return { rows: [{ allowed: true }] };
+        }
+        if (sql.includes("FROM users") && sql.includes("WHERE id = $1")) {
+          return {
+            rows: [
+              {
+                id: 2,
+                username: "bendahara",
+                email: "bendahara@school.local",
+                full_name: "Bendahara Sekolah",
+                is_active: true,
+                created_at: new Date(),
+                updated_at: new Date(),
+              },
+            ],
+          };
+        }
+        if (sql.includes("JOIN roles r") && sql.includes("r.is_system")) {
+          return {
+            rows: [
+              {
+                id: 3,
+                code: "bendahara",
+                name: "Bendahara Sekolah",
+                is_system: false,
+                created_at: new Date(),
+                updated_at: new Date(),
+              },
+            ],
+          };
+        }
+        if (sql.includes("SELECT DISTINCT p.code")) {
+          return {
+            rows: [
+              { code: "savings:account:read" },
+              { code: "savings:transaction:read" },
+            ],
+          };
+        }
+        if (sql.includes("FROM user_permissions up")) {
+          return {
+            rows: [
+              {
+                permission_id: 20,
+                permission_code: "savings:transaction:read",
+                effect: "deny",
+                module_is_active: true,
+              },
+              {
+                permission_id: 30,
+                permission_code: "core:menu:read",
+                effect: "allow",
+                module_is_active: true,
+              },
+            ],
+          };
+        }
+        if (sql.includes("FROM menus m")) {
+          return {
+            rows: [
+              {
+                ...makeMenu({
+                  id: 11,
+                  module_id: 2,
+                  code: "savings_accounts",
+                  label: "Rekening Siswa",
+                  path: "/savings/accounts",
+                  permission_code: "savings:account:read",
+                  sort_order: 1,
+                }),
+                permission_id: 19,
+                module_is_active: true,
+                is_active: true,
+              },
+              {
+                ...makeMenu({
+                  id: 13,
+                  module_id: 2,
+                  code: "savings_tx_list",
+                  label: "Riwayat Transaksi",
+                  path: "/savings/transactions",
+                  permission_code: "savings:transaction:read",
+                  sort_order: 2,
+                }),
+                permission_id: 20,
+                module_is_active: true,
+                is_active: true,
+              },
+              {
+                ...makeMenu({
+                  id: 5,
+                  module_id: 1,
+                  module_code: "core",
+                  module_name: "Sistem & RBAC",
+                  code: "core_menus",
+                  label: "Konfigurasi Menu",
+                  path: "/core/menus",
+                  permission_code: "core:menu:read",
+                  sort_order: 3,
+                }),
+                permission_id: 30,
+                module_is_active: true,
+                is_active: true,
+              },
+            ],
+          };
+        }
+        return { rows: [] };
+      },
+    );
+
+    try {
+      const response = await fetch(`${baseUrl}/api/rbac/users/2/access`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      assert.equal(response.status, 200);
+      const data = (await response.json()) as {
+        effective_permissions: string[];
+        denied_permissions: string[];
+        menus: Array<{
+          code: string;
+          granted_by_role: boolean;
+          override_effect: string | null;
+          has_access: boolean;
+        }>;
+      };
+      assert.deepEqual(data.effective_permissions, [
+        "core:menu:read",
+        "savings:account:read",
+      ]);
+      assert.deepEqual(data.denied_permissions, ["savings:transaction:read"]);
+
+      const byCode = new Map(data.menus.map((m) => [m.code, m]));
+      assert.equal(byCode.get("savings_accounts")?.has_access, true);
+      assert.equal(byCode.get("savings_accounts")?.override_effect, null);
+      assert.equal(byCode.get("savings_tx_list")?.granted_by_role, true);
+      assert.equal(byCode.get("savings_tx_list")?.override_effect, "deny");
+      assert.equal(byCode.get("savings_tx_list")?.has_access, false);
+      assert.equal(byCode.get("core_menus")?.granted_by_role, false);
+      assert.equal(byCode.get("core_menus")?.override_effect, "allow");
+      assert.equal(byCode.get("core_menus")?.has_access, true);
+    } finally {
+      queryMock.mock.restore();
+      await new Promise<void>((resolve, reject) => {
+        server.closeAllConnections();
+        server.close((err) => (err ? reject(err) : resolve()));
+      });
+    }
+  });
+
+  it("getUserRolesAndPermissions includes is_system, active-module filter, and deniedPermissions", async () => {
     const queryMock = mock.method(pool, "query", async (sql: string) => {
       if (sql.includes("JOIN roles r")) {
         assert.match(sql, /r\.is_system/);
@@ -511,6 +707,9 @@ describe("Auth HTTP endpoints and security headers", () => {
           ],
         };
       }
+      if (sql.includes("up.effect = 'deny'") && !sql.includes("UNION")) {
+        return { rows: [] };
+      }
       assert.match(sql, /mo\.is_active\s*=\s*TRUE/);
       return { rows: [{ code: "*" }] };
     });
@@ -519,6 +718,7 @@ describe("Auth HTTP endpoints and security headers", () => {
       const access = await getUserRolesAndPermissions(1);
       assert.equal(access.roles[0]?.is_system, true);
       assert.deepEqual(access.permissions, ["*"]);
+      assert.deepEqual(access.deniedPermissions, []);
     } finally {
       queryMock.mock.restore();
     }

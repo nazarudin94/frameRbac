@@ -77,15 +77,33 @@ export function createRequirePermission(
 
     try {
       const result = await db.query<{ allowed: boolean }>(
-        `SELECT EXISTS (
-           SELECT 1
-           FROM user_roles ur
-           JOIN role_permissions rp ON rp.role_id = ur.role_id
-           JOIN permissions p ON p.id = rp.permission_id
-           JOIN modules mo ON mo.id = p.module_id
-           WHERE ur.user_id = $1
-             AND (p.code = '*' OR mo.is_active = TRUE)
-             AND p.code IN ($2, '*')
+        `SELECT (
+           EXISTS (
+             SELECT 1
+             FROM (
+               SELECT p.id, p.code, p.module_id
+               FROM user_roles ur
+               JOIN role_permissions rp ON rp.role_id = ur.role_id
+               JOIN permissions p ON p.id = rp.permission_id
+               WHERE ur.user_id = $1
+               UNION
+               SELECT p.id, p.code, p.module_id
+               FROM user_permissions up
+               JOIN permissions p ON p.id = up.permission_id
+               WHERE up.user_id = $1 AND up.effect = 'allow'
+             ) p
+             JOIN modules mo ON mo.id = p.module_id
+             WHERE (p.code = '*' OR mo.is_active = TRUE)
+               AND p.code IN ($2, '*')
+           )
+           AND NOT EXISTS (
+             SELECT 1
+             FROM user_permissions ud
+             JOIN permissions pd ON pd.id = ud.permission_id
+             WHERE ud.user_id = $1
+               AND ud.effect = 'deny'
+               AND pd.code IN ($2, '*')
+           )
          ) AS allowed`,
         [req.authUser.id, code],
       );
@@ -120,15 +138,45 @@ export function createRequireAnyPermission(
 
     try {
       const result = await db.query<{ allowed: boolean }>(
-        `SELECT EXISTS (
-           SELECT 1
-           FROM user_roles ur
-           JOIN role_permissions rp ON rp.role_id = ur.role_id
-           JOIN permissions p ON p.id = rp.permission_id
-           JOIN modules mo ON mo.id = p.module_id
-           WHERE ur.user_id = $1
-             AND (p.code = '*' OR mo.is_active = TRUE)
-             AND (p.code = ANY($2::text[]) OR p.code = '*')
+        `SELECT (
+           NOT EXISTS (
+             SELECT 1
+             FROM user_permissions ud
+             JOIN permissions pd ON pd.id = ud.permission_id
+             WHERE ud.user_id = $1
+               AND ud.effect = 'deny'
+               AND pd.code = '*'
+           )
+           AND EXISTS (
+             SELECT 1
+             FROM unnest($2::text[]) AS req(code)
+             WHERE NOT EXISTS (
+               SELECT 1
+               FROM user_permissions ud
+               JOIN permissions pd ON pd.id = ud.permission_id
+               WHERE ud.user_id = $1
+                 AND ud.effect = 'deny'
+                 AND pd.code = req.code
+             )
+             AND EXISTS (
+               SELECT 1
+               FROM (
+                 SELECT p.id, p.code, p.module_id
+                 FROM user_roles ur
+                 JOIN role_permissions rp ON rp.role_id = ur.role_id
+                 JOIN permissions p ON p.id = rp.permission_id
+                 WHERE ur.user_id = $1
+                 UNION
+                 SELECT p.id, p.code, p.module_id
+                 FROM user_permissions up
+                 JOIN permissions p ON p.id = up.permission_id
+                 WHERE up.user_id = $1 AND up.effect = 'allow'
+               ) p
+               JOIN modules mo ON mo.id = p.module_id
+               WHERE (p.code = '*' OR mo.is_active = TRUE)
+                 AND p.code IN (req.code, '*')
+             )
+           )
          ) AS allowed`,
         [req.authUser.id, codes],
       );

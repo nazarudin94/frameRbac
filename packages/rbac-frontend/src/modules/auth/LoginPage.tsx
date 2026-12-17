@@ -1,4 +1,4 @@
-import { ArrowRight, KeyRound, LockKeyhole, ShieldCheck } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, KeyRound, LockKeyhole, ShieldCheck } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "../../auth/AuthProvider";
@@ -18,6 +18,7 @@ export function LoginPage({
   const location = useLocation();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const rawFrom = (location.state as { from?: unknown } | null)?.from;
@@ -104,14 +105,26 @@ export function LoginPage({
             </label>
             <label>
               Password
-              <input
-                autoComplete="current-password"
-                type="password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                placeholder="Masukkan password"
-                required
-              />
+              <div className="password-input-wrap">
+                <input
+                  autoComplete="current-password"
+                  type={showPassword ? "text" : "password"}
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  placeholder="Masukkan password"
+                  required
+                />
+                <button
+                  type="button"
+                  className="password-toggle"
+                  onClick={() => setShowPassword((current) => !current)}
+                  aria-label={showPassword ? "Sembunyikan password" : "Lihat password"}
+                  aria-pressed={showPassword}
+                  title={showPassword ? "Sembunyikan password" : "Lihat password"}
+                >
+                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
             </label>
             <button type="submit" className="button button--login" disabled={submitting}>
               {submitting ? "Memverifikasi..." : "Masuk"}

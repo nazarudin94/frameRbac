@@ -11,7 +11,13 @@ import {
   createRequireAnyPermission,
   createRequirePermission,
 } from "../../rbac/rbac.middleware";
-import type { Queryable, RbacConfig } from "../../rbac/rbac.types";
+import { getUserRolesAndPermissions } from "../../rbac/rbac.service";
+import type {
+  PermissionOverrideEffect,
+  Queryable,
+  RbacConfig,
+  UserPermissionOverride,
+} from "../../rbac/rbac.types";
 
 interface UserRow extends QueryResultRow {
   id: number;
@@ -191,6 +197,54 @@ function readIdArray(value: unknown, field: string, res: Response): number[] | u
   return value as number[];
 }
 
+interface OverrideInput {
+  permission_id: number;
+  effect: PermissionOverrideEffect;
+}
+
+function readOverrideArray(
+  value: unknown,
+  field: string,
+  res: Response,
+): OverrideInput[] | undefined {
+  if (!Array.isArray(value)) {
+    res.status(400).json({ message: `${field} must be an array` });
+    return undefined;
+  }
+  const seen = new Set<number>();
+  const parsed: OverrideInput[] = [];
+  for (const item of value) {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) {
+      res.status(400).json({ message: `${field} entries must be objects` });
+      return undefined;
+    }
+    const { permission_id: permissionId, effect } = item as {
+      permission_id?: unknown;
+      effect?: unknown;
+    };
+    if (
+      typeof permissionId !== "number" ||
+      !Number.isSafeInteger(permissionId) ||
+      permissionId < 1 ||
+      seen.has(permissionId)
+    ) {
+      res.status(400).json({
+        message: `${field} entries must have unique positive integer permission_id values`,
+      });
+      return undefined;
+    }
+    if (effect !== "allow" && effect !== "deny") {
+      res.status(400).json({
+        message: `${field} effect must be either "allow" or "deny"`,
+      });
+      return undefined;
+    }
+    seen.add(permissionId);
+    parsed.push({ permission_id: permissionId, effect });
+  }
+  return parsed;
+}
+
 function firstRow<T extends QueryResultRow>(result: QueryResult<T>, res: Response): T | undefined {
   const row = result.rows[0];
   if (!row) res.status(404).json({ message: "Resource not found" });
@@ -245,12 +299,29 @@ export function createRbacRouter(
   ): Promise<boolean> {
     if (!userId) return false;
     const result = await db.query<{ allowed: boolean }>(
-      `SELECT EXISTS (
-         SELECT 1
-         FROM user_roles ur
-         JOIN role_permissions rp ON rp.role_id = ur.role_id
-         JOIN permissions p ON p.id = rp.permission_id
-         WHERE ur.user_id = $1 AND p.code = '*'
+      `SELECT (
+         EXISTS (
+           SELECT 1
+           FROM (
+             SELECT p.code
+             FROM user_roles ur
+             JOIN role_permissions rp ON rp.role_id = ur.role_id
+             JOIN permissions p ON p.id = rp.permission_id
+             WHERE ur.user_id = $1
+             UNION
+             SELECT p.code
+             FROM user_permissions up
+             JOIN permissions p ON p.id = up.permission_id
+             WHERE up.user_id = $1 AND up.effect = 'allow'
+           ) p
+           WHERE p.code = '*'
+         )
+         AND NOT EXISTS (
+           SELECT 1
+           FROM user_permissions ud
+           JOIN permissions pd ON pd.id = ud.permission_id
+           WHERE ud.user_id = $1 AND ud.effect = 'deny' AND pd.code = '*'
+         )
        ) AS allowed`,
       [userId],
     );
@@ -262,17 +333,8 @@ export function createRbacRouter(
     db: Queryable = pool,
   ): Promise<Set<string>> {
     if (!userId) return new Set();
-    const result = await db.query<{ code: string }>(
-      `SELECT DISTINCT p.code
-       FROM user_roles ur
-       JOIN role_permissions rp ON rp.role_id = ur.role_id
-       JOIN permissions p ON p.id = rp.permission_id
-       JOIN modules mo ON mo.id = p.module_id
-       WHERE ur.user_id = $1
-         AND (p.code = '*' OR mo.is_active = TRUE)`,
-      [userId],
-    );
-    return new Set(result.rows.map((row) => row.code));
+    const access = await getUserRolesAndPermissions(db, userId);
+    return new Set(access.permissions);
   }
 
   async function isProtectedUser(
@@ -280,14 +342,24 @@ export function createRbacRouter(
     db: Queryable = pool,
   ): Promise<boolean> {
     const result = await db.query<{ protected: boolean }>(
-      `SELECT EXISTS (
-         SELECT 1
-         FROM user_roles ur
-         JOIN roles r ON r.id = ur.role_id
-         LEFT JOIN role_permissions rp ON rp.role_id = r.id
-         LEFT JOIN permissions p ON p.id = rp.permission_id
-         WHERE ur.user_id = $1
-           AND (r.is_system = TRUE OR p.code = '*')
+      `SELECT (
+         EXISTS (
+           SELECT 1
+           FROM user_roles ur
+           JOIN roles r ON r.id = ur.role_id
+           LEFT JOIN role_permissions rp ON rp.role_id = r.id
+           LEFT JOIN permissions p ON p.id = rp.permission_id
+           WHERE ur.user_id = $1
+             AND (r.is_system = TRUE OR p.code = '*')
+         )
+         OR EXISTS (
+           SELECT 1
+           FROM user_permissions up
+           JOIN permissions p ON p.id = up.permission_id
+           WHERE up.user_id = $1
+             AND up.effect = 'allow'
+             AND p.code = '*'
+         )
        ) AS protected`,
       [userId],
     );
@@ -1390,6 +1462,244 @@ rbacRouter.put("/roles/:roleId/permissions", roleManage, async (req, res, next) 
       }
     });
     res.json({ role_id: roleId, permission_ids: permissionIds });
+  } catch (error) {
+    if (error instanceof RouteHttpError) {
+      res.status(error.status).json({ message: error.message });
+      return;
+    }
+    next(error);
+  }
+});
+
+rbacRouter.get("/users/:userId/access", userRead, async (req, res, next) => {
+  const userId = parseId(req.params.userId, "userId", res);
+  if (userId === undefined) return;
+  try {
+    const userResult = await pool.query<UserRow>(
+      `${userSelect} WHERE id = $1`,
+      [userId],
+    );
+    const user = userResult.rows[0];
+    if (!user) {
+      res.status(404).json({ message: "User not found" });
+      return;
+    }
+
+    const [rolesResult, rolePermsResult, overridesResult, menusResult] =
+      await Promise.all([
+        pool.query<RoleRow>(
+          `SELECT r.id, r.code, r.name, r.is_system, r.created_at, r.updated_at
+           FROM user_roles ur
+           JOIN roles r ON r.id = ur.role_id
+           WHERE ur.user_id = $1
+           ORDER BY r.code`,
+          [userId],
+        ),
+        pool.query<{ code: string }>(
+          `SELECT DISTINCT p.code
+           FROM user_roles ur
+           JOIN role_permissions rp ON rp.role_id = ur.role_id
+           JOIN permissions p ON p.id = rp.permission_id
+           JOIN modules mo ON mo.id = p.module_id
+           WHERE ur.user_id = $1
+             AND (p.code = '*' OR mo.is_active = TRUE)
+           ORDER BY p.code`,
+          [userId],
+        ),
+        pool.query<UserPermissionOverride & { module_is_active: boolean }>(
+          `SELECT up.permission_id, p.code AS permission_code, up.effect, mo.is_active AS module_is_active
+           FROM user_permissions up
+           JOIN permissions p ON p.id = up.permission_id
+           JOIN modules mo ON mo.id = p.module_id
+           WHERE up.user_id = $1
+           ORDER BY p.code`,
+          [userId],
+        ),
+        pool.query<
+          MenuRow & { permission_id: number | null; module_is_active: boolean }
+        >(
+          `SELECT
+             m.id,
+             m.module_id,
+             mo.code AS module_code,
+             mo.name AS module_name,
+             mo.is_active AS module_is_active,
+             m.parent_id,
+             m.code,
+             m.label,
+             m.path,
+             m.icon,
+             p.id AS permission_id,
+             m.permission_code,
+             m.sort_order,
+             m.is_active
+           FROM menus m
+           JOIN modules mo ON mo.id = m.module_id
+           LEFT JOIN permissions p ON p.code = m.permission_code
+           WHERE m.is_active = TRUE
+             AND mo.is_active = TRUE
+           ORDER BY mo.sort_order, m.sort_order, m.id`,
+        ),
+      ]);
+
+    const rolePermissions = rolePermsResult.rows.map(({ code }) => code);
+    const rolePermSet = new Set(rolePermissions);
+    const overrideRows = overridesResult.rows;
+    const overrides: UserPermissionOverride[] = overrideRows.map(
+      ({ permission_id, permission_code, effect }) => ({
+        permission_id,
+        permission_code,
+        effect,
+      }),
+    );
+    const overrideByCode = new Map(
+      overrideRows.map((item) => [item.permission_code, item.effect]),
+    );
+    const deniedPermissions = overrideRows
+      .filter((item) => item.effect === "deny")
+      .map((item) => item.permission_code);
+    const deniedSet = new Set(deniedPermissions);
+    const wildcardDenied = deniedSet.has("*");
+
+    const effectiveSet = new Set<string>(rolePermissions);
+    for (const override of overrideRows) {
+      if (
+        override.effect === "allow" &&
+        (override.permission_code === "*" || override.module_is_active)
+      ) {
+        effectiveSet.add(override.permission_code);
+      }
+    }
+    for (const denied of deniedPermissions) {
+      effectiveSet.delete(denied);
+    }
+    if (wildcardDenied) {
+      effectiveSet.clear();
+    }
+
+    const hasWildcard = !wildcardDenied && effectiveSet.has("*");
+    const menus = menusResult.rows.map((menu) => {
+      const permissionCode = menu.permission_code;
+      const grantedByRole =
+        permissionCode === null
+          ? true
+          : rolePermSet.has("*") || rolePermSet.has(permissionCode);
+      const overrideEffect =
+        permissionCode === null
+          ? null
+          : (overrideByCode.get(permissionCode) ?? null);
+      const hasAccess =
+        permissionCode === null
+          ? true
+          : !wildcardDenied &&
+            !deniedSet.has(permissionCode) &&
+            (hasWildcard || effectiveSet.has(permissionCode));
+
+      return {
+        ...menu,
+        granted_by_role: grantedByRole,
+        override_effect: overrideEffect,
+        has_access: hasAccess,
+      };
+    });
+
+    res.json({
+      user,
+      roles: rolesResult.rows,
+      has_wildcard: hasWildcard,
+      role_permissions: rolePermissions,
+      overrides,
+      effective_permissions: [...effectiveSet].sort(),
+      denied_permissions: deniedPermissions,
+      menus,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+rbacRouter.put("/users/:userId/permissions", userManage, async (req, res, next) => {
+  const userId = parseId(req.params.userId, "userId", res);
+  const body = getBody(req, res);
+  if (userId === undefined || !body) return;
+  const overrides = readOverrideArray(body.overrides, "overrides", res);
+  if (!overrides) return;
+  try {
+    await transaction(async (client) => {
+      const user = await client.query("SELECT 1 FROM users WHERE id = $1", [userId]);
+      if (!user.rowCount) {
+        throw new RouteHttpError(404, "User not found");
+      }
+
+      const isWildcard = await actorHasWildcard(req.authUser?.id, client);
+      if (!isWildcard) {
+        if (userId === req.authUser?.id) {
+          throw new RouteHttpError(
+            403,
+            "You cannot modify your own permission overrides",
+          );
+        }
+        if (await isProtectedUser(userId, client)) {
+          throw new RouteHttpError(
+            403,
+            "Only a wildcard-authorized user can modify permissions of a system-role user",
+          );
+        }
+      }
+
+      if (overrides.length) {
+        const permissionIds = overrides.map((item) => item.permission_id);
+        const permissions = await client.query<{ id: number; code: string }>(
+          "SELECT id, code FROM permissions WHERE id = ANY($1::int[])",
+          [permissionIds],
+        );
+        if (permissions.rowCount !== permissionIds.length) {
+          throw new RouteHttpError(
+            400,
+            "overrides contains an unknown permission_id",
+          );
+        }
+        if (!isWildcard) {
+          const codeById = new Map(
+            permissions.rows.map((permission) => [permission.id, permission.code]),
+          );
+          const actorPerms = await getActorPermissions(req.authUser?.id, client);
+          for (const override of overrides) {
+            const code = codeById.get(override.permission_id);
+            if (code === "*") {
+              throw new RouteHttpError(
+                403,
+                "Only a wildcard-authorized user can override the wildcard permission",
+              );
+            }
+            if (override.effect === "allow" && (!code || !actorPerms.has(code))) {
+              throw new RouteHttpError(
+                403,
+                "You cannot grant permissions you do not hold",
+              );
+            }
+          }
+        }
+      }
+
+      await client.query("DELETE FROM user_permissions WHERE user_id = $1", [
+        userId,
+      ]);
+      if (overrides.length) {
+        await client.query(
+          `INSERT INTO user_permissions (user_id, permission_id, effect)
+           SELECT $1, permission_id, effect
+           FROM unnest($2::int[], $3::text[]) AS t(permission_id, effect)`,
+          [
+            userId,
+            overrides.map((item) => item.permission_id),
+            overrides.map((item) => item.effect),
+          ],
+        );
+      }
+    });
+
+    res.json({ user_id: userId, overrides });
   } catch (error) {
     if (error instanceof RouteHttpError) {
       res.status(error.status).json({ message: error.message });

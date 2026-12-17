@@ -32,6 +32,7 @@ export type {
   SelectOption,
 } from "./modules/rbac/ResourceManager";
 export { RolesPage } from "./modules/rbac/RolesPage";
+export { UserAccessPage } from "./modules/rbac/UserAccessPage";
 export { UsersPage } from "./modules/rbac/UsersPage";
 
 export { hasPermission } from "./types/rbac";
@@ -40,7 +41,11 @@ export type {
   AccessUser,
   MenuNode,
   ModuleRecord,
+  PermissionOverrideEffect,
   PermissionRecord,
   Role,
+  UserAccessMatrix,
+  UserAccessMenuEntry,
+  UserPermissionOverride,
   UserScope,
 } from "./types/rbac";
